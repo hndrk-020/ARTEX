@@ -109,6 +109,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if docker, ok := backend.(*sandbox.DockerBackend); ok {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := docker.RequireRootless(checkCtx)
+		cancel()
+		if err != nil {
+			log.Fatalf("[runner] %v", err)
+		}
+	}
+
 	if n, err := backend.Recover(ctx); err != nil {
 		log.Printf("[runner] startup container recovery warning: %v", err)
 	} else {

@@ -1,18 +1,14 @@
 // ARTEX Traffic Capture — background service worker.
 //
-// Captures the network activity of one tab through the chrome.debugger API
-// (Network domain) and pushes text request/response pairs to the ARTEX
-// ingest endpoint in batches. State lives in chrome.storage.session so the
+// Sends one tab’s request origins, methods, and response metadata to the
+// ARTEX ingest endpoint in batches. State lives in chrome.storage.session so the
 // popup and the (short-lived) service worker share one view; the queue is
 // deliberately in-memory — a browser restart drops unsent entries, which is
 // the acceptable failure mode for a manual capture session.
 
 const FLUSH_AT = 10; // entries per batch
-// JavaScript string length, in UTF-16 code units, not bytes. The server
-// ingest cap is 256 KiB of bytes and remains the backstop.
-const MAX_BODY = 256 * 1024;
 const MAX_TRACKED = 500; // unfinished requests kept in memory
-const SKIP_MIME = ["image/", "font/", "audio/", "video/", "application/octet-stream"];
+const SAFE_HEADERS = new Set(["content-type", "content-length", "cache-control"]);
 
 let session = {
   capturing: false,
@@ -36,9 +32,20 @@ async function saveState() {
 }
 
 async function getConfig() {
-  const { serverUrl = "", token = "" } = await chrome.storage.local.get(["serverUrl", "token"]);
-  return { serverUrl: serverUrl.replace(/\/+$/, ""), token };
+  const { serverUrl = "" } = await chrome.storage.local.get("serverUrl");
+  const { token = "" } = await chrome.storage.session.get("token");
+  if (!serverUrl || !token) return null;
+  const url = new URL(serverUrl);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+      url.username || url.password || url.search || url.hash) {
+    throw new Error("Use an HTTPS ARTEX URL or local loopback HTTP.");
+  }
+  return { serverUrl: url.href.replace(/\/+$/, ""), token };
 }
+
+// Remove tokens saved by older versions of the extension.
+chrome.storage.local.remove("token").catch(() => {});
 
 async function getActiveTabId() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -47,8 +54,13 @@ async function getActiveTabId() {
 
 async function start() {
   if (session.capturing) return { ok: true };
-  const { serverUrl, token } = await getConfig();
-  if (!serverUrl || !token) {
+  let config;
+  try {
+    config = await getConfig();
+  } catch {
+    return { ok: false, error: "Use an HTTPS ARTEX URL or local loopback HTTP." };
+  }
+  if (!config) {
     return { ok: false, error: "Set the ARTEX URL and token first." };
   }
   const tabId = await getActiveTabId();
@@ -59,7 +71,7 @@ async function start() {
     return { ok: false, error: `attach failed: ${e.message}` };
   }
   await chrome.debugger.sendCommand({ tabId }, "Network.enable", {});
-  session = { ...session, capturing: true, tabId, queue: [], requests: new Map(), ingested: 0, failed: 0, lastError: "" };
+  session = { ...session, capturing: true, tabId, config, queue: [], requests: new Map(), ingested: 0, failed: 0, lastError: "" };
   chrome.action.setBadgeText({ text: "REC" });
   chrome.action.setBadgeBackgroundColor({ color: "#c2410c" });
   await saveState();
@@ -78,88 +90,62 @@ async function stop() {
   }
   session.capturing = false;
   session.tabId = null;
+  session.config = null;
+  session.queue = [];
   chrome.action.setBadgeText({ text: "" });
   await saveState();
   return { ok: true };
 }
 
-function skipBody(mimeType) {
-  const mt = (mimeType || "").toLowerCase();
-  return SKIP_MIME.some((p) => mt.startsWith(p));
-}
-
-function truncate(s) {
-  if (s.length <= MAX_BODY) return s;
-  return s.slice(0, MAX_BODY) + "\n... [truncated by extension]";
+function safeHeaders(headers) {
+  return Object.fromEntries(
+    Object.entries(headers || {})
+      .map(([name, value]) => [name.toLowerCase(), value])
+      .filter(([name]) => SAFE_HEADERS.has(name)),
+  );
 }
 
 async function queueExchange(info, response) {
-  const respHeaders = {};
-  // CDP hands back response.headers as a plain object (dict), not an array of
-  // {name,value} records; iterating it with for...of throws "object is not
-  // iterable" and no exchange is ever queued. Accept both shapes.
-  const rawHeaders = response.headers || {};
-  if (Array.isArray(rawHeaders)) {
-    for (const h of rawHeaders) {
-      if (h && h.name != null) respHeaders[String(h.name).toLowerCase()] = h.value;
-    }
-  } else {
-    for (const [k, v] of Object.entries(rawHeaders)) respHeaders[String(k).toLowerCase()] = v;
-  }
-  const mime = respHeaders["content-type"] || "";
-
-  let reqBody = info.postData || "";
-  let respBody = "";
-  if (!skipBody(mime)) {
-    try {
-      const body = await chrome.debugger.sendCommand(
-        { tabId: session.tabId },
-        "Network.getResponseBody",
-        { requestId: info.requestId }
-      );
-      if (body && !body.base64Encoded) {
-        respBody = truncate(body.body || "");
-      }
-    } catch (_) {
-      // body already discarded by the browser; capture the pair without bodies
-    }
-  }
-
+  const url = new URL(info.url);
+  if (!["http:", "https:"].includes(url.protocol)) return;
   session.queue.push({
     method: info.method,
-    url: info.url,
+    url: url.origin + "/",
     status: response.status || 0,
-    requestHeaders: info.headers || {},
-    requestBody: reqBody,
-    responseHeaders: respHeaders,
-    responseBody: respBody,
+    requestHeaders: safeHeaders(info.headers),
+    responseHeaders: safeHeaders(response.headers),
   });
   if (session.queue.length >= FLUSH_AT) await flush();
 }
 
 async function flush() {
   if (session.queue.length === 0) return;
-  const { serverUrl, token } = await getConfig();
-  if (!serverUrl || !token) {
+  const config = session.config;
+  if (!config) {
     session.lastError = "missing server URL or token";
     await saveState();
     return;
   }
+  const { serverUrl, token } = config;
   const batch = session.queue.splice(0, FLUSH_AT);
   try {
     const res = await fetch(`${serverUrl}/api/traffic/ingest`, {
       method: "POST",
+      redirect: "error",
+      credentials: "omit",
       headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ exchanges: batch }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new Error(`ARTEX returned HTTP ${res.status}`);
     const out = await res.json();
+    if (session.config !== config) return;
     session.ingested += out.ingested || 0;
     session.failed += out.failed || 0;
     session.lastError = out.failed ? `${out.failed} entries rejected by the server` : "";
   } catch (e) {
     // put the batch back (oldest first) but cap the queue so a dead server
     // cannot grow memory unbounded
+    if (session.config !== config) return;
     session.queue = batch.concat(session.queue).slice(0, 200);
     session.lastError = e.message;
   }
@@ -169,7 +155,6 @@ async function flush() {
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (!session.capturing || !source.tabId || source.tabId !== session.tabId) return;
   if (method === "Network.requestWillBeSent") {
-    const postData = truncate(params.request.postData || "");
     if (!session.requests.has(params.requestId) && session.requests.size >= MAX_TRACKED) {
       const oldest = session.requests.keys().next().value;
       session.requests.delete(oldest);
@@ -179,7 +164,6 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       method: params.request.method,
       url: params.request.url,
       headers: params.request.headers,
-      postData,
     });
   } else if (method === "Network.responseReceived") {
     const info = session.requests.get(params.requestId);
@@ -203,6 +187,8 @@ chrome.debugger.onDetach.addListener((source) => {
     // cleanly instead of silently dropping events.
     session.capturing = false;
     session.tabId = null;
+    session.config = null;
+    session.queue = [];
     session.lastError = "debugger detached (DevTools opened?)";
     chrome.action.setBadgeText({ text: "" });
     saveState();
@@ -220,7 +206,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           failed: session.failed,
           queued: session.queue.length,
           lastError: session.lastError,
-          configured: !!(await getConfig()).serverUrl,
+          configured: !!(await chrome.storage.local.get("serverUrl")).serverUrl,
         });
         return;
       }

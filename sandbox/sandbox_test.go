@@ -416,7 +416,8 @@ func assertRunnerSocket(t *testing.T, cfg composeProject, wantSource string) {
 }
 
 func TestComposeSandboxConfigBoundary(t *testing.T) {
-	cfg := composeRendered(t)
+	const sock = "/run/user/1000/docker.sock"
+	cfg := composeRendered(t, "ARTEX_DOCKER_SOCK="+sock)
 	rn, ok := cfg.Networks["runner-net"]
 	if !ok || !rn.Internal {
 		t.Fatalf("runner-net must be internal: true, got %+v", cfg.Networks)
@@ -429,7 +430,7 @@ func TestComposeSandboxConfigBoundary(t *testing.T) {
 	if _, hasRunnerNet := runnerSvc.Networks["runner-net"]; len(runnerSvc.Networks) != 1 || !hasRunnerNet {
 		t.Fatalf("artex-runner must attach ONLY to runner-net, got %+v", runnerSvc.Networks)
 	}
-	assertRunnerSocket(t, cfg, "/var/run/docker.sock")
+	assertRunnerSocket(t, cfg, sock)
 }
 
 // TestComposeRunnerSocketIsConfigurable covers the rootless Podman case (#742):

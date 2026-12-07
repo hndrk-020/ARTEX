@@ -1,5 +1,11 @@
 # ARTEX Sandbox MVP (`docker-compose.sandbox.yml`)
 
+The Docker runner requires an engine that reports rootless mode. It refuses to
+start with a rootful or unverifiable engine. Rootless engine access still carries
+the permissions of the account running that engine. The Compose files require
+an explicit engine socket path. Previously built runner images do not contain
+the new startup check.
+
 The sandbox overlay separates the privileged **panel** (`artex`, holding
 PostgreSQL credentials, `jwt.key`, `secret.key`, `config.json`, and LLM keys)
 from disposable per-task **worker** containers (`artex-worker:local`).

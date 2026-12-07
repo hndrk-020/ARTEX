@@ -126,7 +126,7 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: POSTGRES_PASSWORD
-            {{- range list "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "ARTEX_SECRET_KEY" }}
+            {{- range list "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "ARTEX_SECRET_KEY" "ARTEX_TRAFFIC_INGEST_TOKEN" }}
             - name: {{ . }}
               valueFrom:
                 secretKeyRef:

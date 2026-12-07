@@ -85,3 +85,37 @@ func TestDockerRecoveredWorkerStartsAfterProxyReconciliation(t *testing.T) {
 		t.Fatalf("Exec after recovery = %+v, %v", res, err)
 	}
 }
+
+func TestRequireRootlessRejectsUnverifiedEngine(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantOK     bool
+	}{
+		{"rootless", `{"SecurityOptions":["name=seccomp,profile=builtin","name=rootless"]}`, true},
+		{"rootful", `{"SecurityOptions":["name=seccomp,profile=builtin"]}`, false},
+		{"missing option", `{}`, false},
+		{"invalid response", "{", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/info" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer fake.Close()
+			dialer := &net.Dialer{}
+			backend := NewDockerBackend(DockerConfig{})
+			backend.http = &http.Client{Transport: &http.Transport{
+				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+					return dialer.DialContext(ctx, network, fake.Listener.Addr().String())
+				},
+			}}
+			defer backend.http.CloseIdleConnections()
+			if err := backend.RequireRootless(context.Background()); (err == nil) != tc.wantOK {
+				t.Fatalf("RequireRootless() = %v, want success: %v", err, tc.wantOK)
+			}
+		})
+	}
+}

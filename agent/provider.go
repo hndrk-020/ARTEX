@@ -677,52 +677,18 @@ func ValidateUserAgent(raw string) (string, error) {
 	return ua, nil
 }
 
-// logTestConnection prints the raw HTTP status code(s) and response body of a
-// connection test to the server log, so "click test" leaves a diagnosable trail of
-// exactly what the gateway returned — 401 bodies, quota text, empty frames — not
-// just the collapsed ok/err the UI shows. Bodies are clipped to keep a chatty
-// SSE stream from flooding the log.
+// logTestConnection records only connection-test metadata. Provider response
+// bodies and endpoint URLs can contain secrets.
 func logTestConnection(c Config, capt *llmrec.Capture) {
 	attempts := capt.Attempts()
-	if c.Format == FormatBedrockGateway {
-		if len(attempts) == 0 {
-			slog.Warn("[llm-test] bedrock-gateway: no HTTP request was sent")
-			return
-		}
-		for i, a := range attempts {
-			slog.Info("[llm-test] bedrock-gateway attempt", "attempt", i+1, "attempts", len(attempts), "status", a.Status)
-		}
-		return
-	}
 	if len(attempts) == 0 {
-		slog.Warn("[llm-test] no HTTP request was ever sent (config resolution or connection setup failed)",
-			"provider", c.Provider(), "model", c.Model, "base_url", c.BaseURL)
+		slog.Warn("[llm-test] no HTTP request was sent", "provider", c.Provider())
 		return
 	}
 	for i, a := range attempts {
-		slog.Info("[llm-test] connection attempt",
-			"provider", c.Provider(), "model", c.Model, "base_url", c.BaseURL,
-			"attempt", i+1, "attempts", len(attempts), "status", a.Status, "response_body", clipBody(a.Body))
+		slog.Info("[llm-test] connection attempt", "provider", c.Provider(),
+			"attempt", i+1, "attempts", len(attempts), "status", a.Status)
 	}
-}
-
-// clipBody trims a wire body for logging. 4K is plenty to show an error JSON or
-// the head of an SSE stream while bounding a runaway response.
-func clipBody(s string) string {
-	s = strings.TrimSpace(s)
-	// One log record per attempt. A body that contains a newline would
-	// otherwise look like a second log line.
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	if s == "" {
-		return "(empty)"
-	}
-	const max = 4096
-	if len(s) > max {
-		return s[:max] + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
-	}
-	return s
 }
 
 // TestConnection makes a minimal real completion to verify the provider/model/

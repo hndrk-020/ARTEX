@@ -77,6 +77,7 @@ func ValidTrafficRole(role string) bool {
 type TrafficEvidenceSnapshot struct {
 	ID              string    `json:"id"`
 	SourceTrafficID string    `json:"source_traffic_id"`
+	CaptureSource   string    `json:"capture_source,omitempty"`
 	CapturedAt      int64     `json:"captured_at"`
 	URL             string    `json:"url"`
 	Method          string    `json:"method"`
@@ -124,6 +125,11 @@ type PreparedTrafficEvidence struct {
 // matches the bytes that actually land in the table.
 func (s TrafficEvidenceSnapshot) Normalize() TrafficEvidenceSnapshot {
 	s.SourceTrafficID = utf8Clean(s.SourceTrafficID)
+	switch s.CaptureSource {
+	case "proxy", "external", "har", "archive":
+	default:
+		s.CaptureSource = ""
+	}
 	s.URL = utf8Clean(s.URL)
 	s.Method = utf8Clean(s.Method)
 	s.ContentType = utf8Clean(s.ContentType)
@@ -233,9 +239,9 @@ func InsertEvidenceSnapshotTx(tx *sql.Tx, s TrafficEvidenceSnapshot) error {
 		return err
 	}
 	_, err = tx.Exec(`INSERT INTO traffic_evidence_snapshots
-(id,source_traffic_id,captured_at,url,method,status,content_type,req_head,resp_head,req_hash,resp_hash,req_len,resp_len,created_at,rewritten,rewrite_rule_ids)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::bigint[]) ON CONFLICT(id) DO NOTHING`,
-		s.ID, s.SourceTrafficID, s.CapturedAt, s.URL, s.Method, s.Status, s.ContentType, reqHead, respHead, s.ReqHash, s.RespHash, s.ReqLen, s.RespLen, s.CreatedAt, s.Rewritten, formatBigintArray(s.RewriteRuleIDs))
+(id,source_traffic_id,captured_at,url,method,status,content_type,req_head,resp_head,req_hash,resp_hash,req_len,resp_len,created_at,rewritten,rewrite_rule_ids,capture_source)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::bigint[],$17) ON CONFLICT(id) DO NOTHING`,
+		s.ID, s.SourceTrafficID, s.CapturedAt, s.URL, s.Method, s.Status, s.ContentType, reqHead, respHead, s.ReqHash, s.RespHash, s.ReqLen, s.RespLen, s.CreatedAt, s.Rewritten, formatBigintArray(s.RewriteRuleIDs), s.CaptureSource)
 	return err
 }
 

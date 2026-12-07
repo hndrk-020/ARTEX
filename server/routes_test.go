@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -17,8 +18,7 @@ import (
 	"github.com/Autumn-27/artex/server/perm"
 )
 
-// The routes requireAuth serves without a session. They must be exactly the
-// routes tagged perm.Public.
+// The routes that allow anonymous access.
 var wantPublicRoutes = []string{
 	"GET /api/auth/status",
 	"POST /api/auth/init",
@@ -29,8 +29,7 @@ var wantPublicRoutes = []string{
 	"GET /api/ready",
 }
 
-// Every API route is registered with a permission, and the public ones are
-// exactly the routes requireAuth exempts.
+// Every API route has a permission, including the dedicated capture route.
 func TestEveryRouteHasPermission(t *testing.T) {
 	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef")}
 	mux := s.apiRoutes()
@@ -43,6 +42,10 @@ func TestEveryRouteHasPermission(t *testing.T) {
 		case perm.Public:
 			public = append(public, pattern)
 		case perm.Authenticated:
+		case perm.TrafficIngest:
+			if pattern != "POST "+trafficIngestPath {
+				t.Errorf("capture credential registered on unexpected route %s", pattern)
+			}
 		default:
 			t.Errorf("%s: unknown permission %v", pattern, p)
 		}
@@ -54,7 +57,7 @@ func TestEveryRouteHasPermission(t *testing.T) {
 		t.Errorf("public routes = %v, want %v", public, want)
 	}
 
-	// requireAuth without a token: a route is served only if it is public.
+	// requireAuth passes public routes and leaves capture authentication to requirePerm.
 	wildcard := regexp.MustCompile(`\{[^}]*\}`)
 	h := s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	for pattern, p := range mux.perms {
@@ -65,7 +68,7 @@ func TestEveryRouteHasPermission(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(method, wildcard.ReplaceAllString(path, "x"), nil))
-		if exempt := rec.Code == 204; exempt != (p == perm.Public) {
+		if exempt := rec.Code == 204; exempt != (p == perm.Public || p == perm.TrafficIngest) {
 			t.Errorf("%s: requireAuth exempt=%v, but permission is %v", pattern, exempt, p)
 		}
 	}
@@ -233,4 +236,38 @@ func TestHandleWithoutPermissionPanics(t *testing.T) {
 		}
 	}()
 	(&Server{}).handle(newAPIMux(), "GET /api/x", 0, func(http.ResponseWriter, *http.Request) {})
+}
+
+func TestTrafficIngestTokenIsRouteScoped(t *testing.T) {
+	const token = "test-dedicated-ingest-token-0123456789"
+	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef"), trafficIngestTokenHash: sha256.Sum256([]byte(token))}
+	session, err := signJWT(s.jwtKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := newAPIMux()
+	mark := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	s.handle(mux, "POST "+trafficIngestPath, perm.TrafficIngest, mark)
+	s.handle(mux, "GET /api/traffic", perm.Authenticated, mark)
+
+	for _, tc := range []struct {
+		method, path, token string
+		want                int
+	}{
+		{http.MethodPost, trafficIngestPath, token, http.StatusNoContent},
+		{http.MethodPost, trafficIngestPath, "", http.StatusUnauthorized},
+		{http.MethodPost, trafficIngestPath, "wrong", http.StatusUnauthorized},
+		{http.MethodPost, trafficIngestPath, session, http.StatusUnauthorized},
+		{http.MethodGet, "/api/traffic", token, http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		rec := httptest.NewRecorder()
+		s.handlerFor(mux).ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s: got %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+	}
 }

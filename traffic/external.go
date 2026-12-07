@@ -26,9 +26,7 @@ type ExternalExchange struct {
 }
 
 // RecordExternal stores an externally captured exchange through the same
-// spill/blob/index path as proxy traffic, so ingested entries are
-// indistinguishable from proxy-captured ones on the Traffic page and in
-// full-text search.
+// spill/blob/index path as proxy traffic, with a separate capture source.
 func (t *Traffic) RecordExternal(e ExternalExchange) error {
 	u, err := url.Parse(e.URL)
 	if err != nil || u.Host == "" {
@@ -90,8 +88,8 @@ func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate,
 	if _, err := tx.Exec(`DELETE FROM exchange_rewrites WHERE exchange_id=?`, id); err != nil {
 		return fmt.Errorf("clearing rewrite trace: %w", err)
 	}
-	res, err := tx.Exec(`INSERT OR REPLACE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
-VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
+	res, err := tx.Exec(`INSERT OR REPLACE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path,capture_source)
+VALUES(?,?,?,?,?,?,?,?,?,?,'','external')`,
 		id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen)
 	if err != nil {
 		return fmt.Errorf("writing index: %w", err)

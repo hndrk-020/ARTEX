@@ -17,6 +17,8 @@ import (
 func ingestServer(t *testing.T) (*Server, func(method, path, body string) *httptest.ResponseRecorder) {
 	t.Helper()
 	skipWithoutDSN(t)
+	const ingestToken = "test-dedicated-ingest-token-0123456789"
+	t.Setenv(trafficIngestTokenEnv, ingestToken)
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +39,11 @@ func ingestServer(t *testing.T) (*Server, func(method, path, body string) *httpt
 	}
 	return s, func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+token)
+		if path == trafficIngestPath {
+			r.Header.Set("Authorization", "Bearer "+ingestToken)
+		} else {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)

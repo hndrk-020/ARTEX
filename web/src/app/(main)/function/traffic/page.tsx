@@ -886,6 +886,13 @@ export default function TrafficPage() {
                         <TableCell className="max-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="min-w-0 truncate font-mono text-xs">{e.url}</span>
+                            {e.capture_source !== "proxy" && (
+                              <Badge variant="outline" className="shrink-0">
+                                {e.capture_source === "external" ? "External capture" :
+                                  e.capture_source === "har" ? "HAR import" :
+                                  e.capture_source === "archive" ? "Archive import" : "Source unknown"}
+                              </Badge>
+                            )}
                             {e.rewritten ? (
                               <Badge
                                 variant="outline"
@@ -940,6 +947,13 @@ export default function TrafficPage() {
                       >
                         {selected.status}
                       </Badge>
+                      {selected.capture_source !== "proxy" && (
+                              <Badge variant="outline" className="shrink-0">
+                                {selected.capture_source === "external" ? "External capture" :
+                                  selected.capture_source === "har" ? "HAR import" :
+                                  selected.capture_source === "archive" ? "Archive import" : "Source unknown"}
+                              </Badge>
+                            )}
                       {selected.rewritten ? (
                         <Badge
                           variant="outline"
