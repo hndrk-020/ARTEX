@@ -83,7 +83,7 @@ export function TrafficEvidenceViewer({
           </Alert>
         ) : detail ? (
           <>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-muted-foreground text-xs">
               Capture source: {detail.binding.snapshot.capture_source || "unknown"}
             </span>
             {detail.binding.snapshot.rewritten ? (
