@@ -216,7 +216,14 @@ func TestExportVerifierSnapshotIdentityMatchesDB(t *testing.T) {
 	rawWire := base
 	rawWire.RespHead = "HTTP/1.1 200 OK\r\nContent-Disposition: filename=\xd6\xd0\xce\xc4\x00.txt\r\n\r\n"
 	rawWire.URL = "https://target.test/\xff"
-	for name, snap := range map[string]db.TrafficEvidenceSnapshot{"base": base, "rewritten": rewritten, "no heads": noHeads, "raw wire bytes": rawWire} {
+	external := base
+	external.CaptureSource = "external"
+	unknown := base
+	unknown.CaptureSource = "unknown"
+	for name, snap := range map[string]db.TrafficEvidenceSnapshot{
+		"base": base, "rewritten": rewritten, "no heads": noHeads, "raw wire bytes": rawWire,
+		"external capture": external, "unknown source": unknown,
+	} {
 		// An export carries the stored, normalized form of the snapshot.
 		raw, err := json.Marshal(snap.Normalize())
 		if err != nil {
@@ -229,6 +236,12 @@ func TestExportVerifierSnapshotIdentityMatchesDB(t *testing.T) {
 	}
 	if db.TrafficSnapshotID(rewritten) != db.TrafficSnapshotID(base) {
 		t.Fatal("rewrite provenance must stay outside the snapshot identity")
+	}
+	if db.TrafficSnapshotID(external) == db.TrafficSnapshotID(base) {
+		t.Fatal("capture source must be bound to the identity")
+	}
+	if db.TrafficSnapshotID(unknown) != db.TrafficSnapshotID(base) {
+		t.Fatal("unknown source must preserve legacy snapshot identity")
 	}
 	// Every field of the snapshot must be one the verifier knows; otherwise it
 	// would stop recomputing identities for new exports without anyone noticing.

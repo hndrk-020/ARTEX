@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS exchanges (
   content_type TEXT,
   req_len      INTEGER,
   resp_len     INTEGER,
-  path         TEXT
+  path         TEXT,
+  capture_source TEXT NOT NULL DEFAULT 'unknown'
 );
 -- Replaces idx_ex_host(host): host lists skip the ts sort and Hosts() reads only the index.
 CREATE INDEX IF NOT EXISTS idx_ex_host_ts ON exchanges(host, ts);
@@ -448,6 +449,15 @@ func (t *Traffic) initIndex() error {
 	if _, err := conn.ExecContext(ctx, indexSchema); err != nil {
 		return err
 	}
+	var sources int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('exchanges') WHERE name='capture_source'`).Scan(&sources); err != nil {
+		return err
+	}
+	if sources == 0 {
+		if _, err := conn.ExecContext(ctx, `ALTER TABLE exchanges ADD COLUMN capture_source TEXT NOT NULL DEFAULT 'unknown'`); err != nil {
+			return err
+		}
+	}
 	if err := ensureExchangeRewritesHookColumns(ctx, conn); err != nil {
 		return err
 	}
@@ -816,8 +826,8 @@ func (t *Traffic) writeViews(rq requestView, rs responseView, lines []rewrite.Tr
 	}
 	// path stays empty for db-resident exchanges; a non-empty path marks a legacy
 	// row whose bodies still live in the old on-disk tree (see Get).
-	res, err := tx.Exec(`INSERT OR REPLACE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
-VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
+	res, err := tx.Exec(`INSERT OR REPLACE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path,capture_source)
+VALUES(?,?,?,?,?,?,?,?,?,?,'','proxy')`,
 		id, now.Unix(), host, method, tmpl, url, rs.status, ct,
 		len(rq.body), len(rs.body))
 	if err != nil {
@@ -1246,17 +1256,18 @@ func clampBlobRange(offset, length, size int64) (off, n int64, empty bool) {
 
 // ExchangeMeta is one row of the index (returned by Search and Page).
 type ExchangeMeta struct {
-	ID          string `json:"id"`
-	TS          int64  `json:"ts"`
-	Host        string `json:"host"`
-	Method      string `json:"method"`
-	URLTemplate string `json:"url_template"`
-	URL         string `json:"url"`
-	Status      int    `json:"status"`
-	ContentType string `json:"content_type"`
-	RespLen     int    `json:"resp_len"`
-	Path        string `json:"path"`
-	Rewritten   bool   `json:"rewritten"`
+	ID            string `json:"id"`
+	TS            int64  `json:"ts"`
+	Host          string `json:"host"`
+	Method        string `json:"method"`
+	URLTemplate   string `json:"url_template"`
+	URL           string `json:"url"`
+	Status        int    `json:"status"`
+	ContentType   string `json:"content_type"`
+	RespLen       int    `json:"resp_len"`
+	Path          string `json:"path"`
+	CaptureSource string `json:"capture_source"`
+	Rewritten     bool   `json:"rewritten"`
 }
 
 const rewrittenExistsSQL = `EXISTS(SELECT 1 FROM exchange_rewrites r WHERE r.exchange_id=exchanges.id AND r.outcome='applied')`
@@ -1266,7 +1277,7 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 	if size <= 0 || size > 500 {
 		size = 100
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,` + rewrittenExistsSQL + ` FROM exchanges`
+	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,capture_source,` + rewrittenExistsSQL + ` FROM exchanges`
 	args := []any{}
 	if host != "" {
 		q += ` WHERE host=?`
@@ -1282,7 +1293,7 @@ func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
 	var out []ExchangeMeta
 	for rows.Next() {
 		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.Rewritten); err != nil {
+		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.CaptureSource, &m.Rewritten); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -1561,7 +1572,7 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	// id embeds capture timestamp + sequence, so a trailing id DESC makes the order
 	// total and pagination stable even when the sort column has many ties.
-	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,` + rewrittenExistsSQL + ` FROM exchanges` +
+	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,capture_source,` + rewrittenExistsSQL + ` FROM exchanges` +
 		where + ` ORDER BY ` + col + ` ` + dir + `, id DESC LIMIT ? OFFSET ?`
 	qargs := append(append([]any{}, args...), size, page*size)
 	rs, err := t.db.Query(sel, qargs...)
@@ -1571,7 +1582,7 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	defer rs.Close()
 	for rs.Next() {
 		var m ExchangeMeta
-		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.Rewritten); err != nil {
+		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.CaptureSource, &m.Rewritten); err != nil {
 			return nil, 0, err
 		}
 		rows = append(rows, m)
@@ -1585,8 +1596,8 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 // when it was captured.
 func (t *Traffic) Meta(id string) (ExchangeMeta, error) {
 	var m ExchangeMeta
-	err := t.db.QueryRow(`SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,`+rewrittenExistsSQL+` FROM exchanges WHERE id=?`, id).
-		Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.Rewritten)
+	err := t.db.QueryRow(`SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,capture_source,`+rewrittenExistsSQL+` FROM exchanges WHERE id=?`, id).
+		Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.CaptureSource, &m.Rewritten)
 	if err != nil {
 		return ExchangeMeta{}, err
 	}

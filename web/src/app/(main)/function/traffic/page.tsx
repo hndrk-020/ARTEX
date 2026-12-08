@@ -68,6 +68,22 @@ function MethodBadge({ method }: { method: string }) {
 // Older captures may predate Host persistence because net/http keeps Host
 // outside Request.Header. Fill it for display while newly recorded traffic is
 // fixed at the recorder layer as well.
+const captureSourceLabels = {
+  external: "External capture",
+  har: "HAR import",
+  archive: "Archive import",
+  unknown: "Source unknown",
+};
+
+function CaptureSourceBadge({ source }: { source: TrafficExchange["capture_source"] }) {
+  if (source === "proxy") return null;
+  return (
+    <Badge variant="outline" className="shrink-0">
+      {captureSourceLabels[source ?? "unknown"]}
+    </Badge>
+  );
+}
+
 function requestWithHost(raw: string, exchange: TrafficExchange): string {
   if (!raw.trim() || /^host\s*:/im.test(raw)) return raw;
   let host = exchange.host;
@@ -886,6 +902,7 @@ export default function TrafficPage() {
                         <TableCell className="max-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="min-w-0 truncate font-mono text-xs">{e.url}</span>
+                            <CaptureSourceBadge source={e.capture_source} />
                             {e.rewritten ? (
                               <Badge
                                 variant="outline"
@@ -940,6 +957,7 @@ export default function TrafficPage() {
                       >
                         {selected.status}
                       </Badge>
+                      <CaptureSourceBadge source={selected.capture_source} />
                       {selected.rewritten ? (
                         <Badge
                           variant="outline"

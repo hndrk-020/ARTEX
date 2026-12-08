@@ -260,6 +260,11 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	out.WriteString(staleReportNotice(stale))
 	for i, b := range f.TrafficBindings {
 		fmt.Fprintf(&out, "%d. **Evidence #%d · %s** — `%s %s`, status %d\n", i+1, b.ID, b.Role, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status)
+		source := b.Snapshot.Normalize().CaptureSource
+		if source == "" {
+			source = "unknown"
+		}
+		fmt.Fprintf(&out, "   Capture source: %s\n", source)
 		if b.Note != "" {
 			fmt.Fprintf(&out, "   %s\n", strings.ReplaceAll(b.Note, "\n", "\n   "))
 		}

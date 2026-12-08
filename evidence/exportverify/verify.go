@@ -626,6 +626,7 @@ func checkRendered(e *zip.File, file, head, wantHash string, wantLen int64, fail
 type snapshot struct {
 	ID              string    `json:"id"`
 	SourceTrafficID string    `json:"source_traffic_id"`
+	CaptureSource   string    `json:"capture_source,omitempty"`
 	CapturedAt      int64     `json:"captured_at"`
 	URL             string    `json:"url"`
 	Method          string    `json:"method"`
@@ -642,7 +643,7 @@ type snapshot struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-var snapshotKeys = []string{"id", "source_traffic_id", "captured_at", "url", "method", "status", "content_type",
+var snapshotKeys = []string{"id", "source_traffic_id", "capture_source", "captured_at", "url", "method", "status", "content_type",
 	"req_head", "resp_head", "req_hash", "resp_hash", "req_len", "resp_len", "rewritten", "rewrite_rule_ids", "created_at"}
 
 var snapshotRequired = []string{"id", "req_hash", "resp_hash", "req_len", "resp_len"}
@@ -790,6 +791,11 @@ func rejectDuplicateKeys(raw []byte) error {
 func snapshotIdentity(s snapshot) string {
 	for _, f := range []*string{&s.SourceTrafficID, &s.URL, &s.Method, &s.ContentType, &s.ReqHead, &s.RespHead} {
 		*f = strings.ToValidUTF8(strings.ReplaceAll(*f, "\x00", ""), "�")
+	}
+	switch s.CaptureSource {
+	case "proxy", "external", "har", "archive":
+	default:
+		s.CaptureSource = ""
 	}
 	s.ID = ""
 	s.CreatedAt = time.Time{}

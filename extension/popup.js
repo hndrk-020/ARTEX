@@ -15,16 +15,17 @@ async function refreshState() {
 $("save").addEventListener("click", async () => {
   await chrome.storage.local.set({
     serverUrl: $("serverUrl").value.trim(),
-    token: $("token").value.trim(),
   });
+  await chrome.storage.session.set({ token: $("token").value.trim() });
+  $("token").value = "";
   $("save").textContent = "Saved ✓";
   setTimeout(() => ($("save").textContent = "Save settings"), 1200);
 });
 
 $("start").addEventListener("click", async () => {
   const out = await chrome.runtime.sendMessage({ type: "start" });
+  await refreshState();
   if (out && out.ok === false) $("error").textContent = out.error || "failed to start";
-  refreshState();
 });
 
 $("stop").addEventListener("click", async () => {
@@ -38,9 +39,8 @@ $("flush").addEventListener("click", async () => {
 });
 
 (async () => {
-  const { serverUrl = "", token = "" } = await chrome.storage.local.get(["serverUrl", "token"]);
+  const { serverUrl = "" } = await chrome.storage.local.get("serverUrl");
   $("serverUrl").value = serverUrl;
-  $("token").value = token;
   refreshState();
   setInterval(refreshState, 1500);
 })();

@@ -36,6 +36,7 @@ func (s *Server) handle(mux *apiMux, pattern string, p perm.Perm, h http.Handler
 //     paths by prefix (/api/auth/...), and a wildcard pattern such as
 //     "GET /api/{kind}/items" also matches /api/auth/items; this check keeps
 //     such a route behind a session.
+//   - perm.TrafficIngest: 401 without the dedicated capture credential.
 //
 // Requests that match no pattern (404, 405) go to the mux unchanged.
 func (s *Server) requirePerm(mux *apiMux) http.Handler {
@@ -45,6 +46,11 @@ func (s *Server) requirePerm(mux *apiMux) http.Handler {
 			case perm.Public:
 			case perm.Authenticated:
 				if !s.sessionOK(extractToken(r)) {
+					writeErr(w, 401, "Unauthorized")
+					return
+				}
+			case perm.TrafficIngest:
+				if !s.validTrafficIngestToken(r) {
 					writeErr(w, 401, "Unauthorized")
 					return
 				}

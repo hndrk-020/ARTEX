@@ -911,6 +911,7 @@ export interface Audit {
 
 // ---- Traffic ----
 export interface TrafficExchange {
+  capture_source?: "proxy" | "external" | "har" | "archive" | "unknown";
   id: string;
   ts: string;
   host: string;
@@ -1739,6 +1740,7 @@ export interface TrafficEvidenceRef {
   note?: string;
 }
 export interface TrafficEvidenceSnapshot {
+  capture_source?: TrafficExchange["capture_source"];
   id: string;
   source_traffic_id: string;
   captured_at: number;

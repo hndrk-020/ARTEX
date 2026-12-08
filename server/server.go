@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -53,8 +54,9 @@ type Server struct {
 	engine *Engine
 	ctx    context.Context
 
-	skillDir string // root directory for skill subdirectories
-	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
+	skillDir               string // root directory for skill subdirectories
+	jwtKey                 []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
+	trafficIngestTokenHash [sha256.Size]byte
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
 
@@ -225,6 +227,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+	if token := strings.TrimSpace(os.Getenv(trafficIngestTokenEnv)); len(token) >= 32 {
+		s.trafficIngestTokenHash = sha256.Sum256([]byte(token))
+	}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
 		o(s)
@@ -971,7 +976,7 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/traffic/exchange", perm.Authenticated, s.getTrafficExchange)
 	s.handle(mux, "GET /api/traffic/stream", perm.Authenticated, s.getTrafficStream)
 	s.handle(mux, "GET /api/traffic/blob", perm.Authenticated, s.getTrafficBlob)
-	s.handle(mux, "POST /api/traffic/ingest", perm.Authenticated, s.ingestTraffic)
+	s.handle(mux, "POST "+trafficIngestPath, perm.TrafficIngest, s.ingestTraffic)
 	s.handle(mux, "POST /api/traffic/replay", perm.Authenticated, s.replayTraffic)
 	s.handle(mux, "POST /api/traffic/import/har", perm.Authenticated, s.importTrafficHAR)
 	s.handle(mux, "GET /api/traffic/export/har", perm.Authenticated, s.exportTrafficHAR)
@@ -3946,6 +3951,7 @@ func (s *Server) getTrafficExchange(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"req": req, "resp": resp, "stream_count": count, "stream_kind": kind}
 	if meta, merr := tr.Meta(id); merr == nil {
 		out["id"], out["ts"] = meta.ID, meta.TS
+		out["capture_source"] = meta.CaptureSource
 	} else {
 		log.Printf("[traffic] metadata for %s: %v", id, merr)
 	}

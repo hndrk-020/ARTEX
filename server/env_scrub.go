@@ -18,6 +18,7 @@ import "os"
 // credentials or config file, or from the instance metadata service, are not in
 // the environment: the scrub does not hide them from child processes.
 var secretEnv = []string{
+	trafficIngestTokenEnv,
 	"ARTEX_PG_DSN", "ARTEX_PG_PASSWORD", "ARTEX_SECRET_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
 	"ARTEX_LLM_API_KEY", "ARTEX_LLM_CUSTOM_HEADERS",
 	"ARTEX_LLM_PROXY", "ARTEX_LLM_BASE_URL",

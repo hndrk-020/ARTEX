@@ -41,6 +41,9 @@ func TestRecordExternalStoresLikeProxyTraffic(t *testing.T) {
 	if total != 1 || len(rows) != 1 {
 		t.Fatalf("filtered page = %d rows (total %d), want 1", len(rows), total)
 	}
+	if rows[0].CaptureSource != "external" {
+		t.Fatalf("capture source = %q, want external", rows[0].CaptureSource)
+	}
 	req, resp, err := tr.Get(rows[0].ID)
 	if err != nil {
 		t.Fatal(err)

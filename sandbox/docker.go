@@ -146,6 +146,28 @@ func (b *DockerBackend) dockerDo(ctx context.Context, method, path string, body 
 	return resp, nil
 }
 
+// RequireRootless checks the engine before the runner recovers or starts any work.
+func (b *DockerBackend) RequireRootless(ctx context.Context) error {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/info", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("cannot verify rootless engine: HTTP %d", resp.StatusCode)
+	}
+	var info struct {
+		SecurityOptions []string
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
+		return fmt.Errorf("cannot verify rootless engine: %w", err)
+	}
+	if !slices.Contains(info.SecurityOptions, "name=rootless") {
+		return errors.New("runner requires an engine reporting rootless mode")
+	}
+	return nil
+}
+
 // Ping verifies the Docker daemon is reachable.
 func (b *DockerBackend) Ping(ctx context.Context) error {
 	resp, err := b.dockerDo(ctx, http.MethodGet, "/_ping", nil)
